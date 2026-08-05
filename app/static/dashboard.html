@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>AI Gateway — Cost &amp; Latency Dashboard</title>
+<style>
+  /* CSS custom properties = named colors we can reuse everywhere below
+     instead of typing the same hex code 20 times. Light mode only, by request. */
+  :root {
+    color-scheme: light;
+    --page:      #f4f3ee;   /* Claude's warm cream page background */
+    --surface:   #ffffff;   /* card surface — plain white reads cleaner than off-white-on-off-white */
+    --ink:       #3d3929;   /* warm dark brown instead of pure black */
+    --ink-soft:  #6b6656;
+    --muted:     #948f7d;
+    --grid:      #e8e5da;
+    --accent:    #c1653d;   /* Claude's terracotta accent */
+    --accent-soft: #f3e3da;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    padding: 48px 24px;
+    background: var(--page);
+    color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+
+  .wrap { max-width: 860px; margin: 0 auto; }
+
+  .header {
+    display: flex; align-items: baseline; justify-content: space-between;
+    gap: 16px; margin-bottom: 28px; flex-wrap: wrap;
+  }
+  h1 { font-size: 1.3rem; margin: 0 0 4px; letter-spacing: -0.01em; font-weight: 600; }
+  p.sub { color: var(--ink-soft); margin: 0; font-size: 0.9rem; }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--grid);
+    border-radius: 14px;
+    padding: 22px 24px;
+    margin-bottom: 18px;
+  }
+  .card h2 {
+    font-size: 0.85rem; margin: 0 0 16px; color: var(--muted);
+    font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em;
+  }
+
+  .bar-row { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+  .bar-row:last-child { margin-bottom: 0; }
+  .bar-label { width: 200px; font-size: 0.85rem; flex-shrink: 0; }
+  .bar-track { flex: 1; background: var(--accent-soft); border-radius: 6px; height: 16px; }
+  .bar-fill {
+    height: 16px;
+    background: var(--accent);
+    border-radius: 6px;
+    min-width: 4px;
+  }
+  .bar-value { width: 90px; text-align: right; font-size: 0.8rem; color: var(--ink-soft);
+               font-variant-numeric: tabular-nums; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+  th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--grid); }
+  th { color: var(--muted); font-weight: 600; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.02em; }
+  tr:last-child td { border-bottom: none; }
+  td.num { font-variant-numeric: tabular-nums; text-align: right; }
+  .fail { color: #b3492f; font-weight: 500; }
+
+  #status { color: var(--ink-soft); font-size: 0.85rem; display: flex; align-items: center; gap: 10px; }
+  button {
+    font: inherit; padding: 9px 18px; border-radius: 10px; border: none;
+    background: var(--accent); color: #fff; cursor: pointer; font-weight: 500;
+  }
+  button:hover { opacity: 0.92; }
+</style>
+</head>
+<body>
+
+  <div class="wrap">
+
+    <div class="header">
+      <div>
+        <h1>AI Gateway — Cost &amp; Latency</h1>
+        <p class="sub">Reads the results saved by <code>POST /v1/benchmark/run</code>.</p>
+      </div>
+      <div id="status">
+        <button id="load-btn">Load results</button>
+        <span id="status-text"></span>
+      </div>
+    </div>
+
+    <div id="content" style="display:none">
+      <div class="card">
+        <h2>Average cost per model (USD)</h2>
+        <div id="cost-chart"></div>
+      </div>
+
+      <div class="card">
+        <h2>Average latency per model (seconds)</h2>
+        <div id="latency-chart"></div>
+      </div>
+
+      <div class="card">
+        <h2>All results</h2>
+        <table>
+          <thead>
+            <tr><th>Category</th><th>Provider</th><th>Model</th>
+                <th>Latency (s)</th><th>Cost ($)</th><th>Status</th></tr>
+          </thead>
+          <tbody id="table-body"></tbody>
+        </table>
+      </div>
+    </div>
+
+  </div>
+
+<script>
+  // Everything below runs in the BROWSER, not on the server — this is why
+  // it lives in app/static instead of app/services. It only talks to the
+  // API over HTTP, exactly like curl or Swagger UI does.
+
+  const API_KEY_STORAGE_KEY = "gateway_api_key";
+
+  function getApiKey() {
+    let key = localStorage.getItem(API_KEY_STORAGE_KEY);
+    if (!key) {
+      key = prompt("Enter your GATEWAY_API_KEY (from .env) — stored only in this browser:");
+      if (key) localStorage.setItem(API_KEY_STORAGE_KEY, key);
+    }
+    return key;
+  }
+
+  function barChart(container, rows, valueKey, formatValue) {
+    const max = Math.max(...rows.map(r => r[valueKey]), 0.0001);
+    container.innerHTML = rows.map(r => `
+      <div class="bar-row">
+        <div class="bar-label">${r.label}</div>
+        <div class="bar-track">
+          <div class="bar-fill" style="width:${(r[valueKey] / max * 100).toFixed(1)}%"></div>
+        </div>
+        <div class="bar-value">${formatValue(r[valueKey])}</div>
+      </div>
+    `).join("");
+  }
+
+  function average(nums) {
+    const clean = nums.filter(n => typeof n === "number");
+    if (!clean.length) return 0;
+    return clean.reduce((a, b) => a + b, 0) / clean.length;
+  }
+
+  async function loadDashboard() {
+    const statusText = document.getElementById("status-text");
+    statusText.textContent = " loading…";
+
+    const res = await fetch("/v1/benchmark", {
+      headers: { "X-API-Key": getApiKey() },
+    });
+
+    if (res.status === 401) {
+      localStorage.removeItem(API_KEY_STORAGE_KEY);
+      statusText.textContent = " wrong API key, try again";
+      return;
+    }
+
+    const { results } = await res.json();
+    if (!results.length) {
+      statusText.textContent = " no results yet — run POST /v1/benchmark/run first";
+      return;
+    }
+    statusText.textContent = ` ${results.length} results loaded`;
+
+    // Group rows by "provider/model" so the chart shows one bar per model,
+    // not one bar per individual prompt.
+    const groups = {};
+    for (const r of results) {
+      const key = `${r.provider}/${r.model}`;
+      (groups[key] ??= []).push(r);
+    }
+
+    const costRows = Object.entries(groups)
+      .map(([label, rows]) => ({ label, cost: average(rows.map(r => r.cost)) }))
+      .sort((a, b) => b.cost - a.cost);
+
+    const latencyRows = Object.entries(groups)
+      .map(([label, rows]) => ({ label, latency: average(rows.map(r => r.latency)) }))
+      .sort((a, b) => b.latency - a.latency);
+
+    barChart(document.getElementById("cost-chart"), costRows, "cost", v => `$${v.toFixed(6)}`);
+    barChart(document.getElementById("latency-chart"), latencyRows, "latency", v => `${v.toFixed(2)}s`);
+
+    document.getElementById("table-body").innerHTML = results.map(r => `
+      <tr>
+        <td>${r.category ?? "-"}</td>
+        <td>${r.provider}</td>
+        <td>${r.model}</td>
+        <td class="num">${r.latency.toFixed(2)}</td>
+        <td class="num">${r.cost != null ? r.cost.toFixed(6) : "-"}</td>
+        <td class="${r.success ? "" : "fail"}">${r.success ? "ok" : "failed"}</td>
+      </tr>
+    `).join("");
+
+    document.getElementById("content").style.display = "block";
+  }
+
+  document.getElementById("load-btn").addEventListener("click", loadDashboard);
+</script>
+</body>
+</html>
