@@ -9,6 +9,12 @@
 | D5a | Streaming `/chat` endpoint (`?stream=true`) | ✅ done |
 | D5b | Auth via `X-API-Key` header (`app/api/deps.py`) | ✅ done |
 | D6 | Cost/latency dashboard (`/static/dashboard.html`) | ✅ done |
-| D7 | Push to GitHub + publish benchmark post | 🔲 in progress |
+| D7 | Push to GitHub (done) + publish benchmark post (drafted, not yet posted) | 🟡 mostly done |
+
+## Known open gaps (not blocking, documented on purpose)
+- No Railway deployment — app only runs locally.
+- Invoice extraction is text-only, not image→data as the original spec describes (no vision input in this project).
+- Quality scores (1-5) skipped — needs a real LLM-judge, out of scope for Week 3.
+- Benchmark results saved to a local JSON file, not Supabase (Supabase isn't set up in this project).
 
 Update this file as each item is finished.
