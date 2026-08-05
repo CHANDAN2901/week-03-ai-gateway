@@ -94,6 +94,11 @@
 
     <div id="content" style="display:none">
       <div class="card">
+        <h2>Results per category</h2>
+        <div id="category-chart"></div>
+      </div>
+
+      <div class="card">
         <h2>Average cost per model (USD)</h2>
         <div id="cost-chart"></div>
       </div>
@@ -180,6 +185,17 @@
       const key = `${r.provider}/${r.model}`;
       (groups[key] ??= []).push(r);
     }
+
+    // Group by category too, so you can see all 5 categories ran without
+    // scrolling through the raw table.
+    const byCategory = {};
+    for (const r of results) {
+      (byCategory[r.category ?? "unknown"] ??= []).push(r);
+    }
+    const categoryRows = Object.entries(byCategory)
+      .map(([label, rows]) => ({ label, count: rows.length }))
+      .sort((a, b) => b.count - a.count);
+    barChart(document.getElementById("category-chart"), categoryRows, "count", v => `${v} runs`);
 
     const costRows = Object.entries(groups)
       .map(([label, rows]) => ({ label, cost: average(rows.map(r => r.cost)) }))
